@@ -1,0 +1,48 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      # BloomRoot.xcframework is not in the repo, so build it from source.
+      - uses: actions/checkout@v4
+        with:
+          repository: ephmrl-team/bloom-root
+          path: bloom-root
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Build BloomRoot.xcframework
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          gomobile init
+          cd bloom-root
+          go get golang.org/x/mobile/bind || true
+          gomobile bind -target=ios/arm64 -o "$GITHUB_WORKSPACE/BloomRoot.xcframework" ./client
+          test -f "$GITHUB_WORKSPACE/BloomRoot.xcframework/Info.plist"
+
+      - name: Archive (unsigned)
+        run: |
+          xcodebuild archive -project Bloom.xcodeproj -scheme Bloom \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath build/Bloom.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/Bloom.xcarchive/Products/Applications/Bloom.app build/Payload/
+          cd build && zip -qr Bloom-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bloom-unsigned-ipa
+          path: build/Bloom-unsigned.ipa
